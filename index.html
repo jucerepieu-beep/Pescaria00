@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pescaria Pro</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body, html { width: 100%; height: 100%; overflow: hidden; font-family: 'Arial Rounded MT Bold', 'Comic Sans MS', sans-serif; background: linear-gradient(to bottom, #74b9ff 0%, #0984e3 40%, #00cec9 85%, #081c3a 100%); }
+        #game-container { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+        #ui-panel { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px; z-index: 10; background: rgba(255, 255, 255, 0.95); padding: 6px 14px; border-radius: 20px; box-shadow: 0 6px 15px rgba(0,0,0,0.3); border: 2px solid #ffeaa7; width: 92vw; max-width: 450px; }
+        .stat-box { font-size: 0.85rem; color: #2d3436; white-space: nowrap; }
+        .stat-box span { font-weight: bold; color: #d63031; }
+        #btn-reset { background: #ff7675; color: white; border: 1.5px solid #d63031; padding: 3px 8px; border-radius: 15px; cursor: pointer; font-weight: bold; font-family: inherit; font-size: 0.8rem; transition: all 0.2s; }
+        #btn-reset:hover { background: #d63031; transform: scale(1.05); }
+        #boat { position: absolute; top: 12%; left: 50%; transform: translateX(-50%); width: 120px; height: 45px; background: #ff7675; border-radius: 0 0 25px 25px; border: 4px solid #d63031; z-index: 5; }
+        #fishing-rod { position: absolute; top: -25px; right: -15px; width: 8px; height: 60px; background: #ffeaa7; border: 2px solid #fdcb6e; transform: rotate(45deg); }
+        #fishing-line { position: absolute; top: 14%; left: 50%; width: 2px; height: 50px; background: #dfe6e9; z-index: 4; }
+        #hook { position: absolute; bottom: -18px; left: -7px; width: 16px; height: 22px; border: 3px solid #636e72; border-top: transparent; border-left: transparent; border-radius: 0 0 12px 6px; }
+        .fish { position: absolute; z-index: 2; pointer-events: none; display: flex; align-items: center; justify-content: center; }
+        .fish svg { width: 100%; height: 100%; filter: drop-shadow(2px 4px 5px rgba(0,0,0,0.25)); }
+        #game-over-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(8, 28, 58, 0.95); z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; color: white; text-align: center; }
+        #game-over-screen h1 { font-size: 3.5rem; color: #ffeaa7; margin-bottom: 10px; text-shadow: 0 4px 10px rgba(0,0,0,0.5); }
+        #game-over-screen p { font-size: 1.5rem; margin-bottom: 30px; }
+        #btn-final-reset { background: #00cec9; color: white; border: 4px solid #00b894; padding: 15px 40px; border-radius: 50px; font-size: 1.5rem; cursor: pointer; font-weight: bold; font-family: inherit; box-shadow: 0 10px 20px rgba(0,0,0,0.3); transition: 0.2s; }
+        #btn-final-reset:hover { transform: scale(1.1); background: #00b894; }
+        #instructions { position: absolute; bottom: 20px; width: 100%; text-align: center; color: white; font-size: 1.1rem; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); pointer-events: none; }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui-panel">
+            <div class="stat-box">Pontos: <span id="score">0</span></div>
+            <div class="stat-box">Peixes: <span id="caught-count">0</span>/100</div>
+            <div class="stat-box">Velocidade: <span id="speed-level">1.0</span>x</div>
+            <button id="btn-reset">Reiniciar</button>
+        </div>
+        <div id="boat"><div id="fishing-rod"></div></div>
+        <div id="fishing-line"><div id="hook"></div></div>
+        <div id="instructions">Pressione ESPAÇO ou TOQUE na tela para lançar o anzol!</div>
+        <div id="game-over-screen">
+            <h1>Pescaria Encerrada!</h1>
+            <p>Você atingiu o limite de 100 peixes.</p>
+            <p>Pontuação Final: <span id="final-score" style="color: #00cec9; font-size: 2.5rem;">0</span></p>
+            <button id="btn-final-reset">Jogar Novamente</button>
+        </div>
+    </div>
+
+    <script>
+        const container = document.getElementById('game-container');
+        const line = document.getElementById('fishing-line');
+        const scoreEl = document.getElementById('score');
+        const caughtEl = document.getElementById('caught-count');
+        const speedEl = document.getElementById('speed-level');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreEl = document.getElementById('final-score');
+        const btnReset = document.getElementById('btn-reset');
+        const btnFinalReset = document.getElementById('btn-final-reset');
+
+        let score = 0, totalCaught = 0, speedMultiplier = 1;
+        const maxFishesLimit = 100;
+        let lineLength = 50, maxLineLength = 500, lineState = 'idle', lineSpeed = 12;
+        let fishes = [], caughtFish = null, gameActive = true, audioCtx = null;
+
+        function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+        function playSound(type) {
+            try {
+                initAudio(); if (!audioCtx) return;
+                const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+                osc.connect(gain); gain.connect(audioCtx.destination); const now = audioCtx.currentTime;
+                if (type === 'launch') {
+                    osc.type = 'sine'; osc.frequency.setValueAtTime(400, now); osc.frequency.exponentialRampToValueAtTime(150, now + 0.2);
+                    gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                    osc.start(now); osc.stop(now + 0.2);
+                } else if (type === 'catch') {
+                    osc.type = 'triangle'; osc.frequency.setValueAtTime(150, now); osc.frequency.setValueAtTime(300, now + 0.05);
+                    gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+                    osc.start(now); osc.stop(now + 0.1);
+                } else if (type === 'score') {
+                    osc.type = 'sine'; osc.frequency.setValueAtTime(523.25, now); osc.frequency.setValueAtTime(659.25, now + 0.08);
+                    gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+                    osc.start(now); osc.stop(now + 0.25);
+                }
+            } catch (e) { console.log(e); }
+        }
+
+        const fishSVG = (fillColor, strokeColor) => `
+            <svg viewBox="0 0 100 60" xmlns="http://www.w3.org/2000/svg">
+                <path d="M20 30 L2 12 L8 30 L2 48 Z" fill="${strokeColor}" />
+                <path d="M20 30 L4 16 L9 30 L4 44 Z" fill="${fillColor}" />
+                <path d="M50 16 Q65 2 75 18 Z" fill="${strokeColor}" />
+                <path d="M15 30 Q35 10 75 22 Q98 30 75 38 Q35 50 15 30 Z" fill="${fillColor}" stroke="${strokeColor}" stroke-width="2"/>
+                <path d="M55 34 Q45 42 50 45 Q60 42 58 35 Z" fill="${strokeColor}" />
+                <circle cx="82" cy="26" r="3" fill="white" />
+                <circle cx="83" cy="26" r="1.5" fill="black" />
+            </svg>
+        `;
+
+        function launchHook() { if (lineState === 'idle' && gameActive) { lineState = 'dropping'; playSound('launch'); } }
+
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space') launchHook(); });
+        container.addEventListener('mousedown', (e) => { if(e.target.id !== 'btn-reset' && e.target.id !== 'btn-final-reset') launchHook(); });
+        container.addEventListener('touchstart', (e) => { if(e.target.id !== 'btn-reset' && e.target.id !== 'btn-final-reset') launchHook(); }, {passive: true});
+        btnReset.addEventListener('click', (e) => { e.stopPropagation(); resetGame(); });
+        btnFinalReset.addEventListener('click', (e) => { e.stopPropagation(); resetGame(); });
+
+        function createFish() {
+            if (!gameActive || fishes.length >= 8) return;
+            const isSmall = Math.random() > 0.5, fish = document.createElement('div');
+            fish.classList.add('fish'); const sizeX = isSmall ? 55 : 95, sizeY = isSmall ? 33 : 57;
+            fish.style.width = `${sizeX}px`; fish.style.height = `${sizeY}px`;
+            const direction = Math.random() > 0.5 ? 1 : -1;
+            fish.innerHTML = fishSVG(isSmall ? '#00cec9' : '#fd79a8', isSmall ? '#00b894' : '#e84393');
+            if (direction === -1) fish.style.transform = 'scaleX(-1)';
+            const viewH = window.innerHeight > 200 ? window.innerHeight : 600, viewW = window.innerWidth > 200 ? window.innerWidth : 800;
+            const fishData = {
+                element: fish, isSmall: isSmall, sizeX: sizeX, sizeY: sizeY, points: isSmall ? 500 : 100,
+                x: direction === 1 ? -120 : viewW + 120, y: Math.random() * (viewH * 0.5) + (viewH * 0.3),
+                baseSpeed: (1.8 + Math.random() * 2) * direction, speedX: 0, speedY: 0, direction: direction,
+                wobbleTime: Math.random() * 100, wobbleSpeed: 0.02 + Math.random() * 0.03
+            };
+            fish.style.top = `${fishData.y}px`; fish.style.left = `${fishData.x}px`;
+            container.appendChild(fish); fishes.push(fishData);
+        }
+
+        function updateScreenDimensions() { maxLineLength = (window.innerHeight > 200 ? window.innerHeight : 600) - 120; }
+
+        function resetGame() {
+            fishes.forEach(f => { if(f.element) f.element.remove(); }); fishes = [];
+            if(caughtFish && caughtFish.element) caughtFish.element.remove(); caughtFish = null;
+            score = 0; totalCaught = 0; speedMultiplier = 1.0; lineState = 'idle'; lineLength = 50; updateScreenDimensions();
+            scoreEl.textContent = score; caughtEl.textContent = totalCaught; speedEl.textContent = "1.0";
+            gameOverScreen.style.display = 'none'; gameActive = true;
+            for(let i = 0; i < 6; i++) createFish();
+        }
+
+        function gameLoop() {
+            const viewW = window.innerWidth > 200 ? window.innerWidth : 800, viewH = window.innerHeight > 200 ? window.innerHeight : 600;
+            if (lineState === 'dropping') {
+                lineLength += lineSpeed; if (lineLength >= maxLineLength) lineState = 'retracting';
+            } else if (lineState === 'retracting' || lineState === 'caught') {
+                lineLength -= lineSpeed;
+                if (lineLength <= 50) {
+                    lineLength = 50; lineState = 'idle';
+                    if (caughtFish) {
+                        score += caughtFish.points; totalCaught++; scoreEl.textContent = score; caughtEl.textContent = totalCaught; playSound('score');
+                        if (totalCaught % 5 === 0) { speedMultiplier += 0.3; speedEl.textContent = speedMultiplier.toFixed(1); }
+                        caughtFish.element.remove(); fishes = fishes.filter(item => item !== caughtFish); caughtFish = null;
+                        if (totalCaught >= maxFishesLimit) { gameActive = false; finalScoreEl.textContent = score; gameOverScreen.style.display = 'flex'; }
+                    }
+                }
+            }
+            line.style.height = `${lineLength}px`; const hookX = viewW / 2, hookY = (viewH * 0.14) + lineLength;
+            for (let i = fishes.length - 1; i >= 0; i--) {
+                let f = fishes[i];
+                if (f === caughtFish) {
+                    f.x = hookX - (f.sizeX / 2); f.y = hookY - 10;
+                    f.element.style.left = `${f.x}px`; f.element.style.top = `${f.y}px`; f.element.style.transform = 'rotate(270deg)'; continue;
+                }
+                f.wobbleTime += f.wobbleSpeed; f.speedY = Math.sin(f.wobbleTime) * 0.9;
+                f.x += f.baseSpeed * speedMultiplier * (1 + Math.abs(Math.cos(f.wobbleTime * 0.4)) * 0.6); f.y += f.speedY;
+                const topLimit = viewH * 0.25, bottomLimit = viewH * 0.85;
+                if (f.y < topLimit) f.y = topLimit; if (f.y > bottomLimit) f.y = bottomLimit;
+                f.element.style.left = `${f.x}px`; f.element.style.top = `${f.y}px`;
+                if ((f.direction === 1 && f.x > viewW + 150) || (f.direction === -1 && f.x < -150)) { f.element.remove(); fishes.splice(i, 1); continue; }
+                if (lineState === 'dropping' || lineState === 'retracting') {
+                    if (hookX >= f.x && hookX <= f.x + f.sizeX && hookY >= f.y && hookY <= f.y + f.sizeY) { lineState = 'caught'; caughtFish = f; playSound('catch'); }
+                }
+            }
+            if (gameActive && fishes.length < 7) createFish();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.addEventListener('resize', updateScreenDimensions);
+        resetGame(); gameLoop();
+        window.addEventListener('load', () => { updateScreenDimensions(); });
+    </script>
+</body>
+</html>
